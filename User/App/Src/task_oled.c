@@ -11,8 +11,6 @@
  */
 
 #include "task_oled.h"
-
-#include "i2c.h"
 #include "mod_oled.h"
 #include "task_chassis.h"
 #include "task_init.h"
@@ -64,9 +62,6 @@ void StartOledTask(void *argument)
     }
 #endif
 
-    /* 绑定 OLED I2C 通道并初始化屏幕。 */
-    (void)OLED_BindI2C(&hi2c2, OLED_I2C_ADDR_DEFAULT, OLED_I2C_TIMEOUT_MS_DEFAULT);
-
     tick_freq = osKernelGetTickFreq();
     if (tick_freq == 0U)
     {
@@ -114,8 +109,8 @@ void StartOledTask(void *argument)
 
         if (task_oled_time_reached(now_tick, next_oled_tick))
         {
-            mode_value = task_dcc_get_mode();
-            run_state_value = task_dcc_get_run_state();
+            mode_value = task_chassis_get_mode();
+            run_state_value = task_chassis_get_state();
 
             OLED_Clear();
             OLED_ShowString(0U, 0U, voltage_label, OLED_8X16);
@@ -123,15 +118,15 @@ void StartOledTask(void *argument)
             OLED_ShowString(0U, 32U, mode_label, OLED_8X16);
             OLED_ShowNum(48U, 32U, (uint32_t)mode_value, 1U, OLED_8X16);
 
-            if (run_state_value == TASK_DCC_RUN_ON)
+            if (run_state_value == CHASSIS_STATE_ON)
             {
                 OLED_ShowString(0U, 48U, task_on, OLED_8X16);
             }
-            else if (run_state_value == TASK_DCC_RUN_STOP)
+            else if (run_state_value == CHASSIS_STATE_STOP)
             {
                 OLED_ShowString(0U, 48U, task_stop, OLED_8X16);
             }
-            else if (run_state_value == TASK_DCC_RUN_PREPARE)
+            else if (run_state_value == CHASSIS_STATE_PREPARE)
             {
                 OLED_ShowString(0U, 48U, task_prepare, OLED_8X16);
             }

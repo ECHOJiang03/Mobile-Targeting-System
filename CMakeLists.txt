@@ -73,6 +73,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/Middleware/Algorithm/Src/pid_inc.c
     User/Middleware/Algorithm/Src/pid_multi.c
     User/Middleware/Algorithm/Src/feedforward.c
+    User/Middleware/Algorithm/Src/ring_buffer.c
     User/Middleware/Algorithm/Src/common_str.c
     User/Middleware/Algorithm/Src/common_checksum.c
 

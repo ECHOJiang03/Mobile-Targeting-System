@@ -1,41 +1,37 @@
 /**
  * @file    task_chassis.c
- * @brief   底盘运动控制任务实现（四态状态机 + 直线串级闭环 + 12 路加权灰度循迹）
+ * @brief   底盘运动控制任务实现（osMessageQueue 命令消费 + 四态状态机 + 双环闭环）
  */
 #include "task_chassis.h"
 #include "task_init.h"
 #include "mod_vofa.h"
 #include <stddef.h>
 
-#define CHASSIS_GRAY_STOP_COUNT       (3U)    /* 直线模式连续检测到黑线的保护停机阈值 */
-#define CHASSIS_STARTUP_DELAY_MS      (3000U) /* 上电缓冲延时，避开启动瞬态 */
-#define CHASSIS_STRAIGHT_GUARD_MS     (1000U) /* 直线模式启动后前 1 s 忽略终点黑线 */
+#define CHASSIS_CMD_QUEUE_DEPTH      (8U)
+#define CHASSIS_GRAY_STOP_COUNT      (3U)
+#define CHASSIS_STARTUP_DELAY_MS     (3000U)
+#define CHASSIS_STRAIGHT_GUARD_MS    (1000U)
 
 typedef struct
 {
-    pid_pos_t pos_pid;               /* 直线外环：左右轮位置差位置式 PID */
-    pid_inc_t left_speed_pid;        /* 左轮速度内环：增量式 PID */
-    pid_inc_t right_speed_pid;       /* 右轮速度内环：增量式 PID */
-    uint8_t gray_streak;             /* 直线模式连续黑线计数 */
-    uint8_t guard_armed;             /* 直线保护窗激活标志 */
-    uint32_t guard_deadline;         /* 直线保护窗截止 tick */
-    float last_valid_weight;         /* 循迹模式最近一次有效灰度权重 */
-    uint8_t has_valid_weight;        /* 是否已有有效循迹权重缓存 */
+    pid_pos_t pos_pid;
+    pid_inc_t left_speed_pid;
+    pid_inc_t right_speed_pid;
+    uint8_t gray_streak;
+    uint8_t guard_armed;
+    uint32_t guard_deadline;
+    float last_valid_weight;
+    uint8_t has_valid_weight;
 } chassis_ctrl_t;
 
-static volatile uint8_t s_chassis_mode = TASK_DCC_MODE_IDLE;
-static volatile uint8_t s_chassis_state = TASK_DCC_RUN_OFF;
+static volatile uint8_t s_chassis_mode = CHASSIS_MODE_IDLE;
+static volatile uint8_t s_chassis_state = CHASSIS_STATE_OFF;
+static osMessageQueueId_t s_cmd_queue = NULL;
 
 static float clamp_float(float val, float min_val, float max_val)
 {
-    if (val < min_val)
-    {
-        return min_val;
-    }
-    if (val > max_val)
-    {
-        return max_val;
-    }
+    if (val < min_val) return min_val;
+    if (val > max_val) return max_val;
     return val;
 }
 
@@ -66,13 +62,12 @@ static void chassis_reset_runtime(chassis_ctrl_t *ctrl)
     PID_Pos_SetTarget(&ctrl->pos_pid, MOTOR_TARGET_ERROR);
 }
 
-/* 统一状态迁移入口：每次切态先安全停机并清零控制缓存 */
 static void chassis_set_state(chassis_ctrl_t *ctrl, uint8_t next_state)
 {
     s_chassis_state = next_state;
-    if (next_state == TASK_DCC_RUN_STOP)
+    if (next_state == CHASSIS_STATE_STOP)
     {
-        s_chassis_mode = TASK_DCC_MODE_IDLE;
+        s_chassis_mode = CHASSIS_MODE_IDLE;
     }
     chassis_stop_motors();
     chassis_reset_runtime(ctrl);
@@ -136,7 +131,6 @@ static void chassis_run_straight(chassis_ctrl_t *ctrl, bool guard_active)
     mod_motor_ctx_t *motor_ctx = mod_motor_get_default_ctx();
     int64_t left_pos;
     int64_t right_pos;
-    float pos_error;
     float diff_ratio;
 
     if (guard_active)
@@ -159,17 +153,15 @@ static void chassis_run_straight(chassis_ctrl_t *ctrl, bool guard_active)
 
         if (ctrl->gray_streak >= CHASSIS_GRAY_STOP_COUNT)
         {
-            chassis_set_state(ctrl, TASK_DCC_RUN_STOP);
+            chassis_set_state(ctrl, CHASSIS_STATE_STOP);
             return;
         }
     }
 
-    /* 外环根据左右编码器累计位移差修正差速比例，内环执行双轮速度闭环 */
     left_pos = mod_motor_get_position(motor_ctx, MOD_MOTOR_LEFT);
     right_pos = mod_motor_get_position(motor_ctx, MOD_MOTOR_RIGHT);
-    pos_error = (float)(left_pos - right_pos);
 
-    diff_ratio = PID_Pos_Compute(&ctrl->pos_pid, -pos_error);
+    diff_ratio = PID_Pos_Compute(&ctrl->pos_pid, -(float)(left_pos - right_pos));
     diff_ratio = clamp_float(diff_ratio, -MOTOR_POS_OUTPUT_MAX, MOTOR_POS_OUTPUT_MAX);
 
     chassis_apply_wheel_speeds(ctrl,
@@ -191,7 +183,6 @@ static void chassis_run_track(chassis_ctrl_t *ctrl)
     }
     else if (ctrl->has_valid_weight != 0U)
     {
-        /* 瞬时丢线时沿用上一次有效偏差，避免弯道抖动 */
         weight = ctrl->last_valid_weight;
     }
 
@@ -201,9 +192,52 @@ static void chassis_run_track(chassis_ctrl_t *ctrl)
                                (float)MOTOR_TARGET_SPEED * (1.0f + correction));
 }
 
+static void chassis_process_commands(chassis_ctrl_t *ctrl, uint32_t now_tick, uint32_t *prepare_start_tick)
+{
+    uint8_t raw_cmd;
+
+    if (s_cmd_queue == NULL)
+    {
+        return;
+    }
+
+    while (osMessageQueueGet(s_cmd_queue, &raw_cmd, NULL, 0U) == osOK)
+    {
+        switch ((chassis_cmd_e)raw_cmd)
+        {
+        case CHASSIS_CMD_RESET:
+            s_chassis_mode = CHASSIS_MODE_IDLE;
+            chassis_set_state(ctrl, CHASSIS_STATE_OFF);
+            *prepare_start_tick = 0U;
+            (void)osMessageQueueReset(s_cmd_queue);
+            return;
+
+        case CHASSIS_CMD_MODE_NEXT:
+            s_chassis_mode = (uint8_t)((s_chassis_mode + 1U) % CHASSIS_MODE_COUNT);
+            chassis_set_state(ctrl, CHASSIS_STATE_OFF);
+            break;
+
+        case CHASSIS_CMD_TOGGLE_RUN:
+            if ((s_chassis_state == CHASSIS_STATE_OFF) && (s_chassis_mode != CHASSIS_MODE_IDLE))
+            {
+                chassis_set_state(ctrl, CHASSIS_STATE_PREPARE);
+                *prepare_start_tick = now_tick;
+            }
+            else if ((s_chassis_state == CHASSIS_STATE_PREPARE) || (s_chassis_state == CHASSIS_STATE_ON))
+            {
+                chassis_set_state(ctrl, CHASSIS_STATE_OFF);
+            }
+            break;
+
+        default:
+            break;
+        }
+    }
+}
+
 static void chassis_report_vofa(const chassis_ctrl_t *ctrl)
 {
-#if (TASK_DCC_VOFA_ENABLE != 0U)
+#if (TASK_CHASSIS_VOFA_ENABLE != 0U)
     mod_vofa_ctx_t *vofa_ctx = mod_vofa_get_default_ctx();
     float payload[4];
 
@@ -216,25 +250,43 @@ static void chassis_report_vofa(const chassis_ctrl_t *ctrl)
     payload[1] = (float)s_chassis_state;
     payload[2] = (float)ctrl->gray_streak;
     payload[3] = ctrl->last_valid_weight;
-    (void)mod_vofa_send_float_ctx(vofa_ctx, TASK_DCC_VOFA_TAG, payload, 4U);
+    (void)mod_vofa_send_float_ctx(vofa_ctx, TASK_CHASSIS_VOFA_TAG, payload, 4U);
 #else
     (void)ctrl;
 #endif
 }
 
-uint8_t task_dcc_get_mode(void)
+void task_chassis_init(void)
+{
+    if (s_cmd_queue == NULL)
+    {
+        s_cmd_queue = osMessageQueueNew(CHASSIS_CMD_QUEUE_DEPTH, sizeof(uint8_t), NULL);
+    }
+}
+
+bool task_chassis_post_cmd(chassis_cmd_e cmd)
+{
+    uint8_t raw = (uint8_t)cmd;
+    if (s_cmd_queue == NULL)
+    {
+        return false;
+    }
+    return (osMessageQueuePut(s_cmd_queue, &raw, 0U, 0U) == osOK);
+}
+
+uint8_t task_chassis_get_mode(void)
 {
     return s_chassis_mode;
 }
 
-uint8_t task_dcc_get_run_state(void)
+uint8_t task_chassis_get_state(void)
 {
     return s_chassis_state;
 }
 
-uint8_t task_dcc_get_ready(void)
+bool task_chassis_is_running(void)
 {
-    return (uint8_t)(s_chassis_state == TASK_DCC_RUN_ON);
+    return (s_chassis_state == CHASSIS_STATE_ON);
 }
 
 void StartDccTask(void *argument)
@@ -250,7 +302,7 @@ void StartDccTask(void *argument)
 
     task_wait_init_done();
 
-#if (TASK_DCC_STARTUP_ENABLE == 0U)
+#if (TASK_CHASSIS_STARTUP_ENABLE == 0U)
     (void)osThreadSuspend(osThreadGetId());
     for (;;)
     {
@@ -276,59 +328,30 @@ void StartDccTask(void *argument)
                  (float)MOD_MOTOR_DUTY_MAX);
 
     tick_freq = osKernelGetTickFreq();
-    prepare_ticks = ms_to_ticks(TASK_DCC_PREPARE_MS, tick_freq);
+    prepare_ticks = ms_to_ticks(TASK_CHASSIS_PREPARE_MS, tick_freq);
     guard_ticks = ms_to_ticks(CHASSIS_STRAIGHT_GUARD_MS, tick_freq);
 
     osDelay(CHASSIS_STARTUP_DELAY_MS);
-    chassis_set_state(&ctrl, TASK_DCC_RUN_OFF);
+    chassis_set_state(&ctrl, CHASSIS_STATE_OFF);
     next_wake = osKernelGetTickCount();
 
     for (;;)
     {
         uint32_t now_tick = osKernelGetTickCount();
 
-        /* KEY2 单击：紧急复位模式与运行态 */
-        if (osSemaphoreAcquire(Sem_DccHandle, 0U) == osOK)
-        {
-            s_chassis_mode = TASK_DCC_MODE_IDLE;
-            chassis_set_state(&ctrl, TASK_DCC_RUN_OFF);
-            prepare_start_tick = 0U;
-            (void)osSemaphoreAcquire(Sem_TaskChangeHandle, 0U);
-            (void)osSemaphoreAcquire(Sem_ReadyToggleHandle, 0U);
-        }
+        chassis_process_commands(&ctrl, now_tick, &prepare_start_tick);
 
-        /* KEY3 单击：循环切换运行模式并回到 OFF */
-        if (osSemaphoreAcquire(Sem_TaskChangeHandle, 0U) == osOK)
-        {
-            s_chassis_mode = (uint8_t)((s_chassis_mode + 1U) % TASK_DCC_MODE_TOTAL);
-            chassis_set_state(&ctrl, TASK_DCC_RUN_OFF);
-        }
-
-        /* KEY3 双击：OFF -> PREPARE（非 IDLE），或 PREPARE/ON -> OFF */
-        if (osSemaphoreAcquire(Sem_ReadyToggleHandle, 0U) == osOK)
-        {
-            if ((s_chassis_state == TASK_DCC_RUN_OFF) && (s_chassis_mode != TASK_DCC_MODE_IDLE))
-            {
-                chassis_set_state(&ctrl, TASK_DCC_RUN_PREPARE);
-                prepare_start_tick = now_tick;
-            }
-            else if ((s_chassis_state == TASK_DCC_RUN_PREPARE) || (s_chassis_state == TASK_DCC_RUN_ON))
-            {
-                chassis_set_state(&ctrl, TASK_DCC_RUN_OFF);
-            }
-        }
-
-        if ((s_chassis_state == TASK_DCC_RUN_PREPARE) &&
+        if ((s_chassis_state == CHASSIS_STATE_PREPARE) &&
             ((uint32_t)(now_tick - prepare_start_tick) >= prepare_ticks))
         {
-            chassis_set_state(&ctrl, TASK_DCC_RUN_ON);
+            chassis_set_state(&ctrl, CHASSIS_STATE_ON);
         }
 
         mod_motor_tick(mod_motor_get_default_ctx());
 
-        if (s_chassis_state == TASK_DCC_RUN_ON)
+        if (s_chassis_state == CHASSIS_STATE_ON)
         {
-            if (s_chassis_mode == TASK_DCC_MODE_STRAIGHT)
+            if (s_chassis_mode == CHASSIS_MODE_STRAIGHT)
             {
                 bool guard_active = false;
                 if (ctrl.guard_armed == 0U)
@@ -344,7 +367,7 @@ void StartDccTask(void *argument)
                 ctrl.last_valid_weight = 0.0f;
                 ctrl.has_valid_weight = 0U;
             }
-            else if (s_chassis_mode == TASK_DCC_MODE_TRACK)
+            else if (s_chassis_mode == CHASSIS_MODE_TRACK)
             {
                 ctrl.gray_streak = 0U;
                 ctrl.guard_armed = 0U;
@@ -352,7 +375,7 @@ void StartDccTask(void *argument)
             }
             else
             {
-                chassis_set_state(&ctrl, TASK_DCC_RUN_OFF);
+                chassis_set_state(&ctrl, CHASSIS_STATE_OFF);
             }
 
             chassis_report_vofa(&ctrl);
@@ -362,7 +385,7 @@ void StartDccTask(void *argument)
             chassis_stop_motors();
         }
 
-        next_wake += TASK_DCC_PERIOD_MS;
+        next_wake += TASK_CHASSIS_PERIOD_MS;
         (void)osDelayUntil(next_wake);
     }
 }

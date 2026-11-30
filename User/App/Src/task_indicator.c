@@ -11,11 +11,19 @@
  */
 
 #include "task_indicator.h"
-
 #include "task_chassis.h"
 #include "task_init.h"
-
 #include <stdint.h>
+
+extern osSemaphoreId_t Sem_RedLEDHandle;
+
+void task_indicator_trigger_beep(void)
+{
+    if (Sem_RedLEDHandle != NULL)
+    {
+        (void)osSemaphoreRelease(Sem_RedLEDHandle);
+    }
+}
 
 /**
  * @brief 将毫秒换算为 RTOS tick（向上取整，最小 1 tick）。
@@ -132,21 +140,21 @@ void StartGpioTask(void *argument)
             key_beep_deadline = now_tick + key_beep_ticks;
         }
 
-        /* 2) 激光继电器仅在 DCC ON 态吸合。 */
-        run_state = task_dcc_get_run_state();
-        if ((run_state == TASK_DCC_RUN_ON) && (laser_output_on == 0))
+        /* 2) 激光继电器仅在底盘 ON 态吸合。 */
+        run_state = task_chassis_get_state();
+        if ((run_state == CHASSIS_STATE_ON) && (laser_output_on == 0))
         {
             laser_output_on = 1;
             mod_relay_on(relay_ctx, RELAY_LASER);
         }
-        else if ((run_state != TASK_DCC_RUN_ON) && (laser_output_on != 0))
+        else if ((run_state != CHASSIS_STATE_ON) && (laser_output_on != 0))
         {
             laser_output_on = 0;
             mod_relay_off(relay_ctx, RELAY_LASER);
         }
 
-        /* 3) 按 DCC 运行态驱动状态灯和 STOP 蜂鸣节奏。 */
-        if (run_state == TASK_DCC_RUN_ON)
+        /* 3) 按底盘运行态驱动状态灯和 STOP 蜂鸣节奏。 */
+        if (run_state == CHASSIS_STATE_ON)
         {
             if (red_led_on != 0)
             {
@@ -184,7 +192,7 @@ void StartGpioTask(void *argument)
             red_toggle_tick = 0U;
             buzzer_switch_tick = 0U;
         }
-        else if (run_state == TASK_DCC_RUN_STOP)
+        else if (run_state == CHASSIS_STATE_STOP)
         {
             if (green_led_on != 0)
             {

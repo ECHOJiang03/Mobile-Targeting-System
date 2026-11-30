@@ -60,9 +60,9 @@ flowchart LR
 App（应用任务层） → Middleware（设备、协议与控制算法） → Driver（外设最小抽象） → STM32 HAL
 ```
 
-* **集中注入，消除硬编码**：所有外设句柄、GPIO 引脚与串口互斥锁均在 `task_init.c` 中统一绑定，业务任务不直接操作底层外设，更换引脚或驱动器时无需改动控制逻辑。
-* **统一模块生命周期**：驱动与中间件模块统一采用 `ctx_init -> bind -> run -> unbind -> deinit` 上下文结构，便于跨工程复用。
-* **串口并发保护**：K230 接收、双轴步进下发与 VOFA 调参统一通过 `drv_uart` + `mod_uart_guard` + 互斥锁管理，避免多任务并发写串口导致帧错乱。
+* **唯一装配入口，业务零硬件依赖**：全工程仅有 `task_init.c` 接触 STM32 外设句柄（`UART / I2C / TIM / ADC / GPIO`），通过依赖注入完成全部模块与任务初始化；上层业务任务（底盘、云台、OLED、按键、指示）不直接引入任何硬件外设头文件。
+* **无锁 SPSC 缓冲与串口错误自恢复**：`drv_uart` 实现 `ReceiveToIdle_DMA` 与 `HAL_UART_ErrorCallback`（自动清除 `ORE/FE/NE/PE` 错误并重启 DMA，防止电机干扰导致通信卡死）；视觉接收链路采用 2 的幂次位掩码 + 2 段 `memcpy` + `__DMB()` 内存屏障的无锁环形缓冲 `ring_buffer`。
+* **RTOS 规范并发与消息队列解耦**：按键与底盘任务间通过 FreeRTOS `osMessageQueue`（`task_chassis_post_cmd`）异步解耦，临界区统一使用基于 `BASEPRI` 的 FreeRTOS 感知封装（`rtos_critical.h`），串口归属由 `mod_uart_guard` 登记防冲突。
 
 ---
 
@@ -71,10 +71,10 @@ App（应用任务层） → Middleware（设备、协议与控制算法） → 
 ### 1. 云台双轴前馈 + PID 闭环控制（`task_gimbal` + `feedforward`）
 * **独立前馈补偿模块**：在 `Middleware/Algorithm/feedforward.c` 中封装了一阶低通平滑前馈补偿器；直线移动打靶时实时读取底盘编码器差分位移，平滑滤波后叠加至云台 X 轴 PID 输出，有效抵消高速移动带来的视觉跟踪滞后。
 * **分段控制与严格等周期调度**：任务主循环采用 `osDelayUntil` 保证 10 ms 严格绝对周期，包含误差死区停机、小误差区纯比例微调、大误差区位置式 PI（带输出限幅与积分抗饱和）。
-* **工程安全保护**：内置双轴软件限位（X 轴 `±800 pulse`、Y 轴 `±400 pulse`）与视觉丢帧保护（连续 3 周期未收到新帧自动停机）。
+* **工程安全保护**：内置双轴软件限位（X 轴 `±800 pulse`、Y 轴 `±400 pulse`）与基于视觉帧 `timestamp_ms` 时间戳的毫秒级超时保护（超过 35 ms 无新帧自动停机）。
 
 ### 2. 底盘状态机与多环闭环（`task_chassis`）
-* 统一由状态迁移入口维护 `OFF / PREPARE / ON / STOP` 四态，支持**直线保持（位置外环 + 速度内环）**与 **12 路加权灰度循迹**两种运行模式，主循环同样采用 `osDelayUntil` 固定周期调度，并接入 VOFA 实时输出状态波形。
+* 通过 FreeRTOS 命令队列消费按键事件，统一由状态迁移入口维护 `OFF / PREPARE / ON / STOP` 四态，支持**直线保持（位置外环 + 速度内环）**与 **12 路加权灰度循迹**两种运行模式，主循环采用 `osDelayUntil` 固定周期调度，并接入 VOFA 实时输出波形。
 
 ### 3. FreeRTOS 任务调度与同步机制
 
@@ -101,7 +101,7 @@ Mobile-Targeting-System
 │   ├── App/                      # 应用任务层（task_init / chassis / gimbal / indicator / key / oled / test）
 │   ├── Middleware/               # 中间件层
 │   │   ├── Inc/ & Src/           #   外设模块与通信协议（电机、步进、灰度、K230、VOFA、OLED、串口守卫）
-│   │   └── Algorithm/            #   控制与通用算法（位置/增量/串级 PID、一阶低通前馈补偿、校验工具）
+│   │   └── Algorithm/            #   算法与基础组件（PID、一阶低通前馈、无锁 SPSC 环形缓冲、RTOS 临界区）
 │   └── Driver/                   # 底层驱动层（GPIO、PWM、编码器、UART、ADC、按键最小抽象）
 ├── Core/                         # CubeMX 生成的外设与 RTOS 初始化代码
 ├── Drivers/ & Middlewares/       # STM32 HAL 库与 FreeRTOS 源码

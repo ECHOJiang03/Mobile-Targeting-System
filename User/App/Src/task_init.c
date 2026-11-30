@@ -1,31 +1,32 @@
 /**
  * @file    task_init.c
- * @author  姜凯中
- * @version v1.00
- * @date    2026-03-24
- * @brief   系统初始化任务实现。
- * @details
- * 1. InitTask 负责一次性完成模块绑定、初始化和上电安全态设置。
- * 2. 业务任务通过 task_wait_init_done 与初始化时序解耦。
- * 3. 初始化完成后释放 Sem_InitHandle 并自删除，避免重复执行。
+ * @brief   系统唯一硬件装配入口与初始化闸门任务
+ *
+ * 完整运行链路：
+ * - 启动阶段：main() -> FreeRTOS -> InitTask（最高优先级，完成全部引脚/外设/RTOS 队列注入并释放闸门后自删除）
+ * - 交互→底盘：task_key -> osMessageQueue (task_chassis_post_cmd) -> task_chassis -> mod_motor / mod_grayscale
+ * - 视觉→云台：UART4 DMA -> drv_uart -> 无锁 ring_buffer -> mod_k230 -> task_gimbal (feedforward + PID) -> mod_stepper
  */
 
 #include "task_init.h"
 
 #include "main.h"
 #include "adc.h"
+#include "i2c.h"
 #include "tim.h"
 #include "usart.h"
 
 #include "mod_battery.h"
+#include "mod_grayscale.h"
 #include "mod_k230.h"
 #include "mod_key.h"
 #include "mod_led.h"
 #include "mod_motor.h"
+#include "mod_oled.h"
 #include "mod_relay.h"
-#include "mod_grayscale.h"
 #include "mod_vofa.h"
 
+#include "task_chassis.h"
 #include "task_gimbal.h"
 
 #include <string.h>
@@ -217,59 +218,36 @@ static void task_init_modules(void)
     mod_motor_set_mode(motor_ctx, MOD_MOTOR_RIGHT, MOTOR_MODE_DRIVE);
 }
 
-/**
- * @brief 绑定或重绑定 VOFA 默认上下文。
- */
 static void task_init_vofa_bind(void)
 {
-    mod_vofa_ctx_t *vofa_ctx = mod_vofa_get_default_ctx(); /* VOFA 默认上下文 */
-    mod_vofa_bind_t vofa_bind;                              /* VOFA 绑定参数 */
+    mod_vofa_ctx_t *vofa_ctx = mod_vofa_get_default_ctx();
+    mod_vofa_bind_t vofa_bind = {
+        .huart = &huart3,
+        .tx_mutex = PcMutexHandle
+    };
 
-    memset(&vofa_bind, 0, sizeof(vofa_bind));
-    vofa_bind.huart = &huart3;
-    vofa_bind.tx_mutex = PcMutexHandle;
-    vofa_bind.sem_count = 0U;
-
-    if (!vofa_ctx->inited)
-    {
-        (void)mod_vofa_ctx_init(vofa_ctx, &vofa_bind);
-    }
-    else
-    {
-        (void)mod_vofa_bind(vofa_ctx, &vofa_bind);
-    }
+    (void)mod_vofa_ctx_init(vofa_ctx, &vofa_bind);
 }
 
-/**
- * @brief 绑定或重绑定 K230 默认上下文。
- */
 static void task_init_k230_bind(void)
 {
-    mod_k230_ctx_t *k230_ctx = mod_k230_get_default_ctx(); /* K230 默认上下文 */
-    mod_k230_bind_t k230_bind;                              /* K230 绑定参数 */
+    mod_k230_ctx_t *k230_ctx = mod_k230_get_default_ctx();
+    mod_k230_bind_t k230_bind = {
+        .huart = &huart4,
+        .tx_mutex = NULL,
+        .checksum_algo = MOD_K230_CHECKSUM_XOR
+    };
 
-    memset(&k230_bind, 0, sizeof(k230_bind));
-    k230_bind.huart = &huart4;
-    k230_bind.sem_count = 0U;
-    k230_bind.tx_mutex = NULL;
-    k230_bind.checksum_algo = MOD_K230_CHECKSUM_XOR;
-
-    if (!k230_ctx->inited)
-    {
-        (void)mod_k230_ctx_init(k230_ctx, &k230_bind);
-    }
-    else
-    {
-        (void)mod_k230_bind(k230_ctx, &k230_bind);
-    }
+    (void)mod_k230_ctx_init(k230_ctx, &k230_bind);
 }
 
-/**
- * @brief 初始化 Stepper 双轴通道。
- */
-static void task_init_stepper_bind(void)
+static void task_init_comm_and_tasks(void)
 {
-    (void)task_stepper_prepare_channels();
+    (void)OLED_BindI2C(&hi2c2, OLED_I2C_ADDR_DEFAULT, OLED_I2C_TIMEOUT_MS_DEFAULT);
+    task_init_vofa_bind();
+    task_init_k230_bind();
+    task_chassis_init();
+    (void)task_gimbal_init(&huart5, &huart2, PcMutexHandle);
 }
 
 /**
@@ -298,12 +276,10 @@ void StartInitTask(void *argument)
 {
     (void)argument;
 
+    drv_uart_init();
     task_init_bind_map();
     task_init_modules();
-
-    task_init_vofa_bind();
-    task_init_k230_bind();
-    task_init_stepper_bind();
+    task_init_comm_and_tasks();
 
     if (Sem_InitHandle != NULL)
     {
