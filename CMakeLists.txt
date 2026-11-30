@@ -19,7 +19,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Set the project name
-set(CMAKE_PROJECT_NAME FInal_graduate_work)
+set(CMAKE_PROJECT_NAME Mobile_Targeting_System)
 
 # Enable compile command to ease indexing with e.g. clangd
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
@@ -45,56 +45,53 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-        Code/01_Task/Src/task_dcc.c
-        Code/01_Task/Src/task_gpio.c
-        Code/01_Task/Src/task_init.c
-        Code/01_Task/Src/task_key.c
-        Code/01_Task/Src/task_oled.c
-        Code/01_Task/Src/task_test.c
-        Code/01_Task/Src/task_stepper.c
+    # 应用任务层 (App)
+    User/App/Src/task_init.c
+    User/App/Src/task_chassis.c
+    User/App/Src/task_gimbal.c
+    User/App/Src/task_indicator.c
+    User/App/Src/task_key.c
+    User/App/Src/task_oled.c
+    User/App/Src/task_test.c
 
+    # 中间件层 (Middleware)
+    User/Middleware/Src/mod_motor.c
+    User/Middleware/Src/mod_stepper.c
+    User/Middleware/Src/mod_grayscale.c
+    User/Middleware/Src/mod_k230.c
+    User/Middleware/Src/mod_vofa.c
+    User/Middleware/Src/mod_uart_guard.c
+    User/Middleware/Src/mod_battery.c
+    User/Middleware/Src/mod_led.c
+    User/Middleware/Src/mod_key.c
+    User/Middleware/Src/mod_relay.c
+    User/Middleware/Src/mod_oled.c
+    User/Middleware/Src/mod_oled_data.c
 
-        Code/02_Module/Src/mod_vofa.c
-        Code/02_Module/Src/mod_k230.c
-        Code/02_Module/Src/mod_uart_guard.c
-        Code/02_Module/Src/mod_battery.c
-        Code/02_Module/Src/mod_led.c
-        Code/02_Module/Src/mod_key.c
-        Code/02_Module/Src/mod_relay.c
-        Code/02_Module/Src/mod_motor.c
-        Code/02_Module/Src/mod_sensor.c
-        Code/02_Module/Src/mod_stepper.c
-        Code/02_Module/Src/mod_oled.c
-        Code/02_Module/Src/mod_oled_data.c
+    # 中间件算法层 (Middleware/Algorithm)
+    User/Middleware/Algorithm/Src/pid_pos.c
+    User/Middleware/Algorithm/Src/pid_inc.c
+    User/Middleware/Algorithm/Src/pid_multi.c
+    User/Middleware/Algorithm/Src/feedforward.c
+    User/Middleware/Algorithm/Src/common_str.c
+    User/Middleware/Algorithm/Src/common_checksum.c
 
-
-
-        Code/03_Common/Src/common_str.c
-        Code/03_Common/Src/common_checksum.c
-
-        Code/03_Common/PID/pid_inc.c
-        Code/03_Common/PID/pid_pos.c
-        Code/03_Common/PID/pid_multi.c
-
-
-
-        Code/04_Driver/Src/drv_gpio.c
-        Code/04_Driver/Src/drv_key.c
-        Code/04_Driver/Src/drv_uart.c
-        Code/04_Driver/Src/drv_adc.c
-        Code/04_Driver/Src/drv_pwm.c
-        Code/04_Driver/Src/drv_encoder.c
+    # 底层驱动层 (Driver)
+    User/Driver/Src/drv_gpio.c
+    User/Driver/Src/drv_key.c
+    User/Driver/Src/drv_uart.c
+    User/Driver/Src/drv_adc.c
+    User/Driver/Src/drv_pwm.c
+    User/Driver/Src/drv_encoder.c
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-        Core/Inc
-        Code/01_Task/Inc
-        Code/02_Module/Inc
-        Code/03_Common/Inc
-        Code/03_Common/PID
-        Code/04_Driver/Inc
-
+    Core/Inc
+    User/App/Inc
+    User/Middleware/Inc
+    User/Middleware/Algorithm/Inc
+    User/Driver/Inc
 )
 
 # Add project symbols (macros)

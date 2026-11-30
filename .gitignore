@@ -15,4 +15,5 @@ out/
 *.swp
 
 # STM32 相关临时文件 (根据需要添加)
+.mxproject
 Monitor/
