@@ -8,79 +8,78 @@
 
 typedef struct
 {
-    mod_uart_owner_e owner;
-    const void *ctx;
+    mod_uart_owner_e owner; /* 当前占用该端口的模块类型 */
+    const void *ctx;        /* 当前占用该端口的上下文指针 */
 } uart_slot_t;
 
 static uart_slot_t s_uart_slots[DRV_UART_PORT_COUNT];
 
+/* 解析 UART 句柄对应的内部端口索引 */
 static int8_t resolve_port_idx(UART_HandleTypeDef *huart)
 {
-    if ((huart == NULL) || (huart->Instance == NULL))
-    {
-        return -1;
-    }
-    return drv_uart_get_port_index(huart->Instance);
+    int8_t idx = -1;
+
+    if ((huart != NULL) && (huart->Instance != NULL))
+        idx = drv_uart_get_port_index(huart->Instance);
+
+    return idx;
 }
 
+/* 申请指定 UART 端口的归属权（同模块同上下文允许重复申请） */
 bool mod_uart_guard_claim(UART_HandleTypeDef *huart, mod_uart_owner_e owner, const void *ctx)
 {
-    int8_t idx = resolve_port_idx(huart);
-    rtos_crit_state_t crit;
     bool ok = false;
+    int8_t idx = resolve_port_idx(huart);
 
-    if ((idx < 0) || (owner == MOD_UART_OWNER_NONE) || (ctx == NULL))
+    if ((idx >= 0) && (owner != MOD_UART_OWNER_NONE) && (ctx != NULL))
     {
-        return false;
+        rtos_crit_state_t crit = rtos_critical_enter();
+        if ((s_uart_slots[idx].owner == MOD_UART_OWNER_NONE) ||
+            ((s_uart_slots[idx].owner == owner) && (s_uart_slots[idx].ctx == ctx)))
+        {
+            s_uart_slots[idx].owner = owner;
+            s_uart_slots[idx].ctx = ctx;
+            ok = true;
+        }
+        rtos_critical_exit(crit);
     }
 
-    crit = rtos_critical_enter();
-    if ((s_uart_slots[idx].owner == MOD_UART_OWNER_NONE) ||
-        ((s_uart_slots[idx].owner == owner) && (s_uart_slots[idx].ctx == ctx)))
-    {
-        s_uart_slots[idx].owner = owner;
-        s_uart_slots[idx].ctx = ctx;
-        ok = true;
-    }
-    rtos_critical_exit(crit);
     return ok;
 }
 
+/* 释放指定 UART 端口的归属权 */
 bool mod_uart_guard_release(UART_HandleTypeDef *huart, mod_uart_owner_e owner, const void *ctx)
 {
-    int8_t idx = resolve_port_idx(huart);
-    rtos_crit_state_t crit;
     bool ok = false;
+    int8_t idx = resolve_port_idx(huart);
 
-    if ((idx < 0) || (owner == MOD_UART_OWNER_NONE) || (ctx == NULL))
+    if ((idx >= 0) && (owner != MOD_UART_OWNER_NONE) && (ctx != NULL))
     {
-        return false;
+        rtos_crit_state_t crit = rtos_critical_enter();
+        if ((s_uart_slots[idx].owner == owner) && (s_uart_slots[idx].ctx == ctx))
+        {
+            s_uart_slots[idx].owner = MOD_UART_OWNER_NONE;
+            s_uart_slots[idx].ctx = NULL;
+            ok = true;
+        }
+        rtos_critical_exit(crit);
     }
 
-    crit = rtos_critical_enter();
-    if ((s_uart_slots[idx].owner == owner) && (s_uart_slots[idx].ctx == ctx))
-    {
-        s_uart_slots[idx].owner = MOD_UART_OWNER_NONE;
-        s_uart_slots[idx].ctx = NULL;
-        ok = true;
-    }
-    rtos_critical_exit(crit);
     return ok;
 }
 
+/* 查询指定 UART 端口当前归属者 */
 mod_uart_owner_e mod_uart_guard_get_owner(UART_HandleTypeDef *huart)
 {
+    mod_uart_owner_e owner = MOD_UART_OWNER_NONE;
     int8_t idx = resolve_port_idx(huart);
-    rtos_crit_state_t crit;
-    mod_uart_owner_e owner;
 
-    if (idx < 0)
+    if (idx >= 0)
     {
-        return MOD_UART_OWNER_NONE;
+        rtos_crit_state_t crit = rtos_critical_enter();
+        owner = s_uart_slots[idx].owner;
+        rtos_critical_exit(crit);
     }
 
-    crit = rtos_critical_enter();
-    owner = s_uart_slots[idx].owner;
-    rtos_critical_exit(crit);
     return owner;
 }

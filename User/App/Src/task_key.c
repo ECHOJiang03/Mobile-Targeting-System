@@ -7,6 +7,7 @@
 #include "task_indicator.h"
 #include "task_init.h"
 
+/* 按键任务主循环：周期扫描消抖事件并投递到底盘队列与声光反馈任务 */
 void StartKeyTask(void *argument)
 {
     mod_key_ctx_t *key_ctx = mod_key_get_default_ctx();
@@ -18,9 +19,7 @@ void StartKeyTask(void *argument)
 #if (TASK_KEY_STARTUP_ENABLE == 0U)
     (void)osThreadSuspend(osThreadGetId());
     for (;;)
-    {
         osDelay(osWaitForever);
-    }
 #endif
 
     for (;;)
@@ -28,9 +27,7 @@ void StartKeyTask(void *argument)
         mod_key_event_e evt = mod_key_scan(key_ctx);
 
         if (evt != MOD_KEY_EVENT_NONE)
-        {
             task_indicator_trigger_beep();
-        }
 
         switch (evt)
         {
