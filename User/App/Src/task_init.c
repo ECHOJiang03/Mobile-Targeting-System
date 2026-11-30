@@ -131,7 +131,7 @@ static const mod_motor_hw_cfg_t s_motor_bind_map[MOD_MOTOR_MAX] =
 };
 
 /* ========================= 12 路循迹传感器绑定表 ========================= */
-static const mod_sensor_map_item_t s_sensor_bind_map[MOD_SENSOR_CHANNEL_NUM] =
+static const mod_grayscale_map_item_t s_sensor_bind_map[MOD_GRAYSCALE_CHANNEL_NUM] =
 {
     {GPIOG, GPIO_PIN_0, GPIO_LEVEL_HIGH, 0.60f},
     {GPIOG, GPIO_PIN_1, GPIO_LEVEL_HIGH, 0.40f},
@@ -156,14 +156,14 @@ static void task_init_bind_map(void)
 {
     mod_led_ctx_t *led_ctx = mod_led_get_default_ctx();             /* LED 默认上下文 */
     mod_relay_ctx_t *relay_ctx = mod_relay_get_default_ctx();       /* Relay 默认上下文 */
-    mod_sensor_ctx_t *sensor_ctx = mod_sensor_get_default_ctx();     /* Sensor 默认上下文 */
+    mod_grayscale_ctx_t *sensor_ctx = mod_grayscale_get_default_ctx();     /* Sensor 默认上下文 */
     mod_key_ctx_t *key_ctx = mod_key_get_default_ctx();              /* Key 默认上下文 */
     mod_motor_ctx_t *motor_ctx = mod_motor_get_default_ctx();        /* Motor 默认上下文 */
     mod_battery_ctx_t *battery_ctx = mod_battery_get_default_ctx();  /* Battery 默认上下文 */
 
     mod_led_bind_t led_bind;            /* LED 绑定参数 */
     mod_relay_bind_t relay_bind;        /* Relay 绑定参数 */
-    mod_sensor_bind_t sensor_bind;      /* Sensor 绑定参数 */
+    mod_grayscale_bind_t sensor_bind;      /* Sensor 绑定参数 */
     mod_key_bind_t key_bind;            /* Key 绑定参数 */
     mod_motor_bind_t motor_bind;        /* Motor 绑定参数 */
     mod_battery_bind_t battery_bind;    /* Battery 绑定参数 */
@@ -177,8 +177,8 @@ static void task_init_bind_map(void)
     (void)mod_relay_ctx_init(relay_ctx, &relay_bind);
 
     sensor_bind.map = s_sensor_bind_map;
-    sensor_bind.map_num = MOD_SENSOR_CHANNEL_NUM;
-    (void)mod_sensor_ctx_init(sensor_ctx, &sensor_bind);
+    sensor_bind.map_num = MOD_GRAYSCALE_CHANNEL_NUM;
+    (void)mod_grayscale_ctx_init(sensor_ctx, &sensor_bind);
 
     key_bind.map = s_key_bind_map;
     key_bind.key_num = TASK_INIT_KEY_NUM;
@@ -203,12 +203,12 @@ static void task_init_modules(void)
 {
     mod_led_ctx_t *led_ctx = mod_led_get_default_ctx();         /* LED 默认上下文 */
     mod_relay_ctx_t *relay_ctx = mod_relay_get_default_ctx();   /* Relay 默认上下文 */
-    mod_sensor_ctx_t *sensor_ctx = mod_sensor_get_default_ctx(); /* Sensor 默认上下文 */
+    mod_grayscale_ctx_t *sensor_ctx = mod_grayscale_get_default_ctx(); /* Sensor 默认上下文 */
     mod_motor_ctx_t *motor_ctx = mod_motor_get_default_ctx();   /* Motor 默认上下文 */
 
     mod_led_init(led_ctx);
     mod_relay_init(relay_ctx);
-    mod_sensor_init(sensor_ctx);
+    mod_grayscale_init(sensor_ctx);
 
     /* 上电默认关闭激光继电器。 */
     mod_relay_off(relay_ctx, RELAY_LASER);

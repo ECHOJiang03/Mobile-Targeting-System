@@ -8,7 +8,7 @@
  * 1. 本文件仅提供 GPIO 原子能力：读、写、翻转。
  * 2. 本文件不承载业务语义，不区分 LED/继电器/按键等设备角色。
  * 3. 逻辑电平抽象由 `gpio_level_e` 给出，屏蔽 HAL `GPIO_PinState` 细节。
- * 4. 上层模块（`mod_led/mod_relay/mod_sensor/mod_key/mod_motor`）均通过本接口访问引脚。
+ * 4. 上层模块（`mod_led/mod_relay/mod_grayscale/mod_key/mod_motor`）均通过本接口访问引脚。
  * 5. GPIO 时钟与模式配置由 Core 初始化代码负责，本驱动不重复配置硬件。
  */
 #ifndef MTS_DRV_GPIO_H

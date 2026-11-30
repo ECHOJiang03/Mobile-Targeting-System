@@ -23,7 +23,7 @@ static void stepper_refresh_tx(mod_stepper_ctx_t *ctx)
             ctx->tx_active = false;
             ctx->tx_ok_count++;
         }
-        else if ((uint32_t)(HAL_GetTick() - ctx->tx_active_tick) >= MOD_STEPPER_TX_ACTIVE_TIMEOUT_MS)
+        else if ((uint32_t)(osKernelGetTickCount() - ctx->tx_active_tick) >= MOD_STEPPER_TX_ACTIVE_TIMEOUT_MS)
         {
             (void)HAL_UART_AbortTransmit(ctx->bind.huart);
             ctx->tx_active = false;
@@ -55,7 +55,7 @@ static bool stepper_send_frame(mod_stepper_ctx_t *ctx, const uint8_t *frame, uin
                 if (drv_uart_send_dma_ex(ctx->bind.huart, ctx->tx_buf, len) == DRV_UART_OK)
                 {
                     ctx->tx_active = true;
-                    ctx->tx_active_tick = HAL_GetTick();
+                    ctx->tx_active_tick = osKernelGetTickCount();
                     ok = true;
                 }
                 else

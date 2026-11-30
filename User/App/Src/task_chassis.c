@@ -100,12 +100,12 @@ static bool time_reached(uint32_t now_tick, uint32_t target_tick)
 static bool chassis_detect_black_line(void)
 {
     bool detected = false;
-    uint8_t states[MOD_SENSOR_CHANNEL_NUM];
-    mod_sensor_ctx_t *gray_ctx = mod_sensor_get_default_ctx();
+    uint8_t states[MOD_GRAYSCALE_CHANNEL_NUM];
+    mod_grayscale_ctx_t *gray_ctx = mod_grayscale_get_default_ctx();
 
-    if (mod_sensor_get_states(gray_ctx, states, MOD_SENSOR_CHANNEL_NUM))
+    if (mod_grayscale_get_states(gray_ctx, states, MOD_GRAYSCALE_CHANNEL_NUM))
     {
-        for (uint8_t i = 0U; i < MOD_SENSOR_CHANNEL_NUM; i++)
+        for (uint8_t i = 0U; i < MOD_GRAYSCALE_CHANNEL_NUM; i++)
         {
             if (states[i] != 0U)
             {
@@ -177,13 +177,13 @@ static void chassis_run_straight(chassis_ctrl_t *ctrl, bool guard_active)
 /* 循迹模式：12 路加权灰度偏差 -> 差速目标 -> 双轮速度内环 */
 static void chassis_run_track(chassis_ctrl_t *ctrl)
 {
-    mod_sensor_ctx_t *gray_ctx = mod_sensor_get_default_ctx();
+    mod_grayscale_ctx_t *gray_ctx = mod_grayscale_get_default_ctx();
     float weight = 0.0f;
     float correction;
 
     if (chassis_detect_black_line())
     {
-        weight = mod_sensor_get_weight(gray_ctx);
+        weight = mod_grayscale_get_weight(gray_ctx);
         ctrl->last_valid_weight = weight;
         ctrl->has_valid_weight = 1U;
     }
