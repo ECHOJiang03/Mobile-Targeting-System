@@ -14,9 +14,21 @@
       <sub>整车与双轴步进云台实物</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/pcb_layout.jpg" alt="配套扩展板 PCB 图" width="100%" />
+      <img src="assets/pcb_layout.jpg" alt="配套扩展板 PCB 实物图" width="100%" />
       <br />
-      <sub>自制扩展底板 PCB（<a href="Hardware/Mobile_Targeting_System_PCB.eprj2">嘉立创 EDA 专业版源文件</a>）</sub>
+      <sub>自制扩展底板 PCB 实物（<a href="Hardware/Mobile_Targeting_System_PCB.eprj2">嘉立创 EDA 专业版源文件</a>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/schematic.png" alt="移动打靶系统原理图" width="100%" />
+      <br />
+      <sub>扩展底板原理图（Schematic）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/pcb_2d.png" alt="移动打靶系统 PCB 布局图" width="100%" />
+      <br />
+      <sub>扩展底板 PCB 布局与布线（2D Top Layer）</sub>
     </td>
   </tr>
 </table>
@@ -96,7 +108,7 @@ App（应用任务层） → Middleware（设备、协议与控制算法） → 
 
 ```text
 Mobile-Targeting-System
-├── assets/                       # 实物图、PCB 图与低速/高速对比演示视频
+├── assets/                       # 实物图、原理图、PCB 图与低速/高速对比演示视频
 ├── Hardware/                     # 硬件工程源文件
 │   └── Mobile_Targeting_System_PCB.eprj2  # 自制扩展底板 PCB 源文件（嘉立创 EDA 专业版）
 ├── User/                         # 核心手写代码（三层解耦）
